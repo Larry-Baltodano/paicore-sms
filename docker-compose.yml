@@ -1,0 +1,44 @@
+services:
+  postgres:
+    image: postgres:17-alpine
+    container_name: paicore-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - pg-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    networks:
+      - sms-net
+
+  smpp-simulator:
+    image: ghcr.io/thegu/rust-smpp-sim:latest
+    container_name: smpp-simulator
+    restart: unless-stopped
+    ports:
+      - "2775:2775"
+      - "8088:8080"
+    environment:
+      SMPP_VERSION: "3.4"
+      SMPP_SYSTEM_ID: "paicore"
+      SMPP_PASSWORD: "password"
+      LIFECYCLE_PERCENT_DELIVERED: "100"
+      LOG_LEVEL: "debug"
+    networks:
+      - sms-net
+
+volumes:
+  pg-data:
+
+networks:
+  sms-net:
+    driver: bridge
