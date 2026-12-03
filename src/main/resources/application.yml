@@ -1,0 +1,56 @@
+spring:
+  application:
+    name: paicore-sms
+
+  threads:
+    virtual:
+      enabled: true
+
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/paicore}
+    username: ${DB_USERNAME:paicore}
+    password: ${DB_PASSWORD:paicore}
+
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+    properties:
+      hibernate:
+        jdbc:
+          time_zone: UTC
+
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+
+server:
+  port: ${SERVER_PORT:8080}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      show-details: when_authorized
+
+logging:
+  level:
+    root: INFO
+    com.paicore.sms: DEBUG
+    org.jsmpp: INFO
+
+smpp:
+  host: ${SMPP_HOST:localhost}
+  port: ${SMPP_PORT:2775}
+  system-id: ${SMPP_SYSTEM_ID:paicore}
+  password: ${SMPP_PASSWORD:password}
+  system-type: ${SMPP_SYSTEM_TYPE:}
+  connection-timeout-ms: ${SMPP_CONNECTION_TIMEOUT_MS:10000}
+  submit-timeout-ms: ${SMPP_SUBMIT_TIMEOUT_MS:10000}
+
+submission:
+  concurrency-limit: ${SUBMISSION_CONCURRENCY_LIMIT:20}
+  shutdown-timeout-seconds: ${SUBMISSION_SHUTDOWN_TIMEOUT_SECONDS:30}
