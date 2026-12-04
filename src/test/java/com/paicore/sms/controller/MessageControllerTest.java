@@ -1,13 +1,17 @@
 package com.paicore.sms.controller;
 
+import com.paicore.sms.dto.SendMessageResponse;
 import com.paicore.sms.entity.CdrEntity;
 import com.paicore.sms.repository.CdrRepository;
+import com.paicore.sms.service.MessageSubmissionService;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
+
+import java.util.UUID;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.when;
@@ -21,12 +25,13 @@ class MessageControllerTest {
     private MockMvc mockMvc;
 
     @MockitoBean
-    private CdrRepository cdrRepository;
+    private MessageSubmissionService messageSubmissionService;
 
     @Test
     void validRequestReturns202AndMessageId() throws Exception {
-        when(cdrRepository.saveAndFlush(any(CdrEntity.class)))
-                .thenAnswer(invocation -> invocation.getArgument(0));
+        UUID messageId = UUID.randomUUID();
+        when(messageSubmissionService.submit(any()))
+                .thenReturn(new SendMessageResponse(messageId));
 
         String body = """
                 {"sourceAddress":"PAiCore","destinationAddress":"50500000000","message":"Hello"}

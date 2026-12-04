@@ -5,6 +5,7 @@ import com.paicore.sms.dto.SendMessageResponse;
 import com.paicore.sms.entity.CdrEntity;
 import com.paicore.sms.entity.CdrStatus;
 import com.paicore.sms.repository.CdrRepository;
+import com.paicore.sms.service.MessageSubmissionService;
 import jakarta.validation.Valid;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -22,35 +23,15 @@ import java.util.UUID;
 public class MessageController {
     private static final Logger log = LoggerFactory.getLogger(MessageController.class);
 
-    private final CdrRepository cdrRepository;
+    private final MessageSubmissionService messageSubmissionService;
 
-    public MessageController(CdrRepository cdrRepository) {
-        this.cdrRepository = cdrRepository;
+    public MessageController(MessageSubmissionService messageSubmissionService) {
+        this.messageSubmissionService = messageSubmissionService;
     }
 
     @PostMapping
     public ResponseEntity<SendMessageResponse> send(@Valid @RequestBody SendMessageRequest request) {
-        UUID messageId = UUID.randomUUID();
-        UUID cdrId = UUID.randomUUID();
-        Instant startedAt = Instant.now();
-
-        CdrEntity cdr = new CdrEntity(
-                cdrId,
-                messageId,
-                request.sourceAddress(),
-                request.destinationAddress(),
-                request.message(),
-                CdrStatus.PENDING,
-                startedAt
-        );
-
-        log.info("About to save CDR cdrId={} messageId={}", cdrId, messageId);
-        CdrEntity saved = cdrRepository.saveAndFlush(cdr);
-        log.info("Saved CDR cdrId={} persistedStatus={}", saved.getCdrId(), saved.getStatus());
-
-        log.info("Accepted message messageId={} cdrId={} destination={}",
-                messageId, cdrId, request.destinationAddress());
-
-        return ResponseEntity.accepted().body(new SendMessageResponse(messageId));
+        SendMessageResponse response = messageSubmissionService.submit(request);
+        return ResponseEntity.accepted().body(response);
     }
 }

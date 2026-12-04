@@ -557,6 +557,38 @@ The initial Spring Boot `contextLoads` smoke test was removed when JPA dependenc
 
 ---
 
+## Virtual Threads and concurrency
+
+- **Where Virtual Threads are used:** the `POST /api/v1/messages` endpoint
+  returns `202 Accepted` immediately after persisting a `PENDING` CDR. The
+  SMPP submission is executed by a task running on a virtual thread
+  (`Executors.newVirtualThreadPerTaskExecutor()` in `AsyncConfig`).
+- **Why:** the SMPP submission is a blocking I/O operation (socket). Virtual
+  threads allow hundreds of concurrent submissions without the memory cost
+  of platform threads (~1MB stack each). The VT is unmounted from the carrier
+  thread while blocked, so the JVM can serve many submissions with few
+  carrier threads.
+- **Concurrency limit:** `submission.concurrency-limit` (default 20) is
+  enforced by a `Semaphore`. It limits how many submissions are being
+  processed simultaneously, protecting system capacity.
+- **Shared resource protection:** a single `SMPPSession` is shared by all
+  submissions (required by the assessment). It is protected by a fair
+  `ReentrantLock` in `SmppClient`, because SMPP is a stateful protocol over
+  a single TCP connection and jSMPP does not guarantee thread-safe
+  concurrent submits. Only one task uses the session at a time; the rest
+  wait on the lock (as virtual threads, so no carrier thread is blocked).
+- **Two distinct mechanisms:** the `Semaphore` limits how many submissions
+  are active (capacity), the `ReentrantLock` serializes access to the single
+  SMPP session (protocol correctness). They are independent on purpose.
+- **Orderly shutdown:** `AsyncConfig.shutdownExecutor()` stops accepting new
+  tasks, waits up to `submission.shutdown-timeout-seconds` (default 30) for
+  in-flight tasks, then forces shutdown. `SmppSessionManager.shutdown()`
+  (via `@PreDestroy`) sends `unbind` and closes the session. Every accepted
+  request ends with a CDR: if a task is interrupted during shutdown, its CDR
+  is marked `FAILED` with `"Interrupted during processing (app shutting down)"`.
+
+---
+
 ## License
 
 Internal technical assessment for PAiCore Technology.
