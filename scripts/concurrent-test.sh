@@ -17,7 +17,7 @@ tmpdir=$(mktemp -d)
 
 for i in $(seq 1 "$N"); do
   (
-    curl -s -o "${tmpdir}/${i}.json" -w "%{http_code}" \
+    curl -s -o "${tmpdir}/${i}.json" -w "%{http_code}\n" \
       -X POST "${ENDPOINT}" \
       -H "Content-Type: application/json" \
       -d "{\"sourceAddress\":\"PAiCore\",\"destinationAddress\":\"5050000000${i}\",\"message\":\"concurrent test ${i}\"}" \
