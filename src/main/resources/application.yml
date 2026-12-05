@@ -54,3 +54,11 @@ smpp:
 submission:
   concurrency-limit: ${SUBMISSION_CONCURRENCY_LIMIT:20}
   shutdown-timeout-seconds: ${SUBMISSION_SHUTDOWN_TIMEOUT_SECONDS:30}
+
+springdoc:
+  api-docs:
+    path: /api-docs
+  swagger-ui:
+    path: /swagger-ui.html
+    operations-sorter: method
+    tags-sorter: alpha
