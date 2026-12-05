@@ -1,0 +1,14 @@
+target/
+build/
+.git/
+.gitignore
+.idea/
+*.iml
+.vscode/
+.env
+.env.local
+*.log
+docs/
+scripts/
+flutter_app/
+README.md

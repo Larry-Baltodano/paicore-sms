@@ -36,6 +36,38 @@ services:
     networks:
       - sms-net
 
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: paicore-sms
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      smpp-simulator:
+        condition: service_started
+    environment:
+      DB_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB}
+      DB_USERNAME: ${POSTGRES_USER}
+      DB_PASSWORD: ${POSTGRES_PASSWORD}
+      SMPP_HOST: smpp-simulator
+      SMPP_PORT: "2775"
+      SMPP_SYSTEM_ID: "paicore"
+      SMPP_PASSWORD: "password"
+      SUBMISSION_CONCURRENCY_LIMIT: ${SUBMISSION_CONCURRENCY_LIMIT:-20}
+      SUBMISSION_SHUTDOWN_TIMEOUT_SECONDS: ${SUBMISSION_SHUTDOWN_TIMEOUT_SECONDS:-30}
+    ports:
+      - "${SERVER_PORT:-8080}:8080"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8080/actuator/health | grep -q '\"status\":\"UP\"' || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 40s
+    networks:
+      - sms-net
+
 volumes:
   pg-data:
 

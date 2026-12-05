@@ -1,561 +1,174 @@
 # PAiCore SMS Gateway
 
-**HTTP-to-SMPP Messaging Gateway**
+Technical assessment solution for PAiCore Technology.
 
-A Java-based messaging gateway developed as part of the technical assessment for **PAiCore Technology**.
+An HTTP-to-SMPP messaging gateway that receives SMS submission requests
+over HTTP, processes them asynchronously with Java Virtual Threads, sends
+them over SMPP v3.4, and persists one CDR per submission in PostgreSQL.
 
-The application receives SMS submission requests over HTTP, validates and persists them, processes submissions asynchronously using Java Virtual Threads, sends messages through SMPP v3.4, and records the outcome of each submission in PostgreSQL using Call Detail Records (CDRs).
+## Features
 
-> **Project status: Work in Progress**
+- **`POST /api/v1/messages`**: validates the request, persists a CDR in
+  `PENDING`, returns `202 Accepted` with a `messageId`, and submits the SMS
+  asynchronously.
+- **`GET /api/v1/cdrs`**: queries CDRs by date range, `messageId`, and
+  `status`, with pagination.
+- **Async submission** on Java Virtual Threads, with a configurable
+  concurrency limit.
+- **SMPP v3.4** (jSMPP 3.0.0): single shared session, `bind_transceiver`,
+  `submit_sm` / `submit_sm_resp`, `unbind` on shutdown.
+- **PostgreSQL 17** with **Flyway** migrations.
+- **RFC 9457** errors (`application/problem+json`).
+- **Spring Boot Actuator** health endpoint.
+- **Docker Compose** with PostgreSQL, the SMPP simulator, and the app.
 
-| Phase | Description | Status |
-|---|---|---|
-| 1 | Project skeleton and initial configuration | ✅ Completed |
-| 2 | Docker Compose, PostgreSQL 17, SMPP simulator and Flyway | ✅ Completed |
-| 3 | REST API, validation, RFC 9457 errors and CDR persistence | ✅ Completed |
-| 4 | SMPP integration using jSMPP | ⏳ Pending |
-| 5 | Asynchronous submission with Virtual Threads | ⏳ Pending |
-| 6 | CDR final states (`SUBMITTED` / `FAILED`) | ⏳ Pending |
-| 7 | Acceptance and concurrency tests | ⏳ Pending |
-| 8 | Traffic capture, documentation and Postman collection | ⏳ Pending |
+## Stack
 
----
-
-## Table of Contents
-
-- [Technology Stack](#technology-stack)
-- [Requirements](#requirements)
-- [Java Toolchain Configuration](#java-toolchain-configuration)
-- [Project Structure](#project-structure)
-- [Configuration](#configuration)
-- [Running the Application](#running-the-application)
-- [API Reference](#api-reference)
-    - [Submit SMS](#1-submit-sms)
-    - [Query CDRs](#2-query-cdrs)
-    - [Error Handling](#error-handling)
-- [Database](#database)
-- [Build and Testing](#build-and-testing)
-- [Architecture and Technical Decisions](#architecture-and-technical-decisions)
-- [Known Limitations](#known-limitations)
-- [License](#license)
-
----
-
-## Technology Stack
-
-| Technology | Version / Details |
-|---|---|
-| Java | 25 (Temurin JDK 25.0.3) |
-| Spring Boot | 3.5.16 |
-| Spring MVC | REST API |
-| Spring Data JPA | Persistence |
-| Maven | 3.10.2 via Maven Wrapper |
-| PostgreSQL | 17 |
-| jSMPP | 3.0.0 |
-| SMPP | Version 3.4 |
-| Flyway | 11 (managed by Spring Boot BOM) |
-| JUnit | JUnit 5 |
-| Spring Boot Actuator | Application health monitoring |
-| Logback | Application logging |
-| Docker | Docker Compose v2 |
-
----
+- **Java 25** (Temurin JDK 25.0.3)
+- **Spring Boot 3.5.16** (Spring MVC, Spring Data JPA)
+- **Maven** via wrapper (`./mvnw`, Maven 3.10.2 from Apache)
+- **PostgreSQL 17**
+- **jSMPP 3.0.0** (SMPP v3.4)
+- **Flyway** (managed by Spring Boot BOM)
+- **JUnit 5**, **Mockito**, **MockMvc**
+- **Spring Boot Actuator**, **Logback**
+- **Docker** & **Docker Compose**
 
 ## Requirements
 
-Before running the application, ensure the following tools are available:
+- Java 25 (`java -version` and `javac -version` must both report `25.x`)
+- Docker and Docker Compose v2
+- Maven Wrapper (included; no local Maven install needed)
 
-- Java 25 JDK.
-- Docker Engine.
-- Docker Compose v2.
-- Git.
+### Verify the Java toolchain
 
-Maven does not need to be installed globally. The project includes the Maven Wrapper (`./mvnw`).
-
-### Java Toolchain Configuration
-
-Verify your installed Java version:
-
-```bash
-java -version
-javac -version
-```
-
-Both commands must report Java 25.
-
-**Fedora users:** The `java-25-openjdk` package may provide only the JRE, without the Java compiler (`javac`). Install a full JDK 25 distribution if necessary, for example:
-
-```bash
-sudo dnf install java-25-temurin-jdk
-```
-
-Verify the installation:
-
-```bash
-java -version
-javac -version
-```
-
-The Maven Wrapper uses the Java installation referenced by `JAVA_HOME`.
-
-If necessary, configure it explicitly:
+`./mvnw` uses the JDK pointed to by `JAVA_HOME`. If `./mvnw -version` shows
+an older runtime (e.g. 21), set `JAVA_HOME` to a JDK 25 before building:
 
 ```bash
 export JAVA_HOME=/path/to/jdk-25
 export PATH="$JAVA_HOME/bin:$PATH"
 ```
 
-Check the Maven runtime:
+On Fedora, `java-25-openjdk` is a JRE without `javac`; use a full JDK 25
+(e.g. `java-25-temurin-jdk`).
+
+## Quick start (Docker Compose)
+
+The whole stack (app + PostgreSQL + SMPP simulator) runs with one command:
 
 ```bash
-./mvnw -version
+cp .env.example .env       # edit if needed (defaults work for local dev)
+docker compose up -d --build
+docker compose ps          # wait for paicore-sms to be (healthy)
 ```
 
-The output should report Java 25.
+Then:
 
----
+```bash
+# Health
+curl -s http://localhost:8080/actuator/health
+# → {"status":"UP"}
 
-## Project Structure
+# Send an SMS
+curl -i -X POST http://localhost:8080/api/v1/messages \
+  -H "Content-Type: application/json" \
+  -d '{"sourceAddress":"PAiCore","destinationAddress":"50500000000","message":"Hello"}'
 
-```text
-paicore-sms/
-├── .mvn/
-│   └── wrapper/
-├── src/
-│   ├── main/
-│   │   ├── java/
-│   │   │   └── com/paicore/sms/
-│   │   └── resources/
-│   │       ├── application.yml
-│   │       └── db/
-│   │           └── migration/
-│   └── test/
-│       ├── java/
-│       └── resources/
-│           └── application.yml
-├── .env.example
-├── .gitattributes
-├── .gitignore
-├── compose.yaml
-├── Dockerfile
-├── mvnw
-├── mvnw.cmd
-├── pom.xml
-└── README.md
+# Query CDRs
+curl -s "http://localhost:8080/api/v1/cdrs?from=2026-12-01T00:00:00Z&to=2026-12-31T23:59:59Z" | jq
 ```
 
-*The structure above represents the intended project organization. Some files and modules are added as development progresses.*
+- App health: <http://localhost:8080/actuator/health>
+- SMPP simulator dashboard: <http://localhost:8088>
 
----
+Stop the stack:
+
+```bash
+docker compose down          # keep the PostgreSQL volume
+docker compose down -v       # also delete the database volume
+```
+
+## Development (run the app from the IDE)
+
+With PostgreSQL and the simulator running in Docker:
+
+```bash
+docker compose up -d postgres smpp-simulator
+./mvnw spring-boot:run
+# or run PaicoreSmsApplication from IntelliJ
+```
+
+The app uses `localhost:5432` and `localhost:2775` (from `application.yml`
+defaults). The `.env` file is **not** read by IntelliJ; the defaults are
+sufficient for local development.
 
 ## Configuration
 
-Application configuration is managed through:
+Configuration is via `src/main/resources/application.yml` with
+environment-variable overrides. See `.env.example` for a template.
 
-```text
-src/main/resources/application.yml
-```
-
-Environment variables can override the default values.
-
-Use `.env.example` as a template for your local configuration.
-
-### Environment Variables
-
-| Variable | Default | Description |
+| Variable | Default | Purpose |
 |---|---|---|
-| `DB_URL` | `jdbc:postgresql://localhost:5432/paicore` | PostgreSQL JDBC URL |
-| `DB_USERNAME` | `paicore` | Database username |
-| `DB_PASSWORD` | `paicore` | Database password |
-| `SERVER_PORT` | `8080` | HTTP server port |
-| `SMPP_HOST` | `localhost` | SMPP server hostname |
+| `DB_URL` | `jdbc:postgresql://localhost:5432/paicore` | JDBC URL |
+| `DB_USERNAME` | `paicore` | DB user |
+| `DB_PASSWORD` | `paicore` | DB password |
+| `SERVER_PORT` | `8080` | HTTP port |
+| `SMPP_HOST` | `localhost` | SMPP server host |
 | `SMPP_PORT` | `2775` | SMPP server port |
-| `SMPP_SYSTEM_ID` | `paicore` | SMPP system ID |
+| `SMPP_SYSTEM_ID` | `paicore` | SMPP system_id |
 | `SMPP_PASSWORD` | `password` | SMPP password |
 | `SMPP_CONNECTION_TIMEOUT_MS` | `10000` | SMPP bind timeout |
-| `SMPP_SUBMIT_TIMEOUT_MS` | `10000` | SMPP submission timeout |
-| `SUBMISSION_CONCURRENCY_LIMIT` | `20` | Maximum simultaneous submissions |
+| `SMPP_SUBMIT_TIMEOUT_MS` | `10000` | SMPP submit timeout |
+| `SUBMISSION_CONCURRENCY_LIMIT` | `20` | Max simultaneous submissions |
 | `SUBMISSION_SHUTDOWN_TIMEOUT_SECONDS` | `30` | Graceful shutdown timeout |
 
-**Security note:** Never commit your actual `.env` file or real credentials. Only `.env.example` should be versioned.
+**Never commit the real `.env`.** Only `.env.example` is versioned.
 
----
+## API
 
-## Running the Application
-
-### 1. Configure environment variables
-
-Create your local environment file:
-
-```bash
-cp .env.example .env
-```
-
-Edit `.env` if you need to change any default values.
-
-### 2. Start infrastructure services
-
-Start PostgreSQL and the SMPP simulator:
-
-```bash
-docker compose up -d
-```
-
-Check container status:
-
-```bash
-docker compose ps
-```
-
-Wait until PostgreSQL reports a healthy status before starting the application.
-
-### 3. Start the Spring Boot application
-
-Using Maven Wrapper:
-
-```bash
-./mvnw spring-boot:run
-```
-
-Alternatively, run `PaicoreSmsApplication` directly from your IDE.
-
-### 4. Verify application health
-
-Open:
-
-```text
-http://localhost:8080/actuator/health
-```
-
-Expected response:
-
-```json
-{
-  "status": "UP"
-}
-```
-
-### 5. Access the SMPP simulator dashboard
-
-```text
-http://localhost:8088
-```
-
-The dashboard allows you to inspect the simulator while testing SMPP communication.
-
----
-
-## API Reference
-
-Base URL:
-
-```text
-http://localhost:8080
-```
-
-### 1. Submit SMS
-
-**Endpoint:** `POST /api/v1/messages`
-
-Receives and validates an SMS submission request, persists its initial CDR with `PENDING` status, and returns `202 Accepted` with the generated message ID.
-
-The SMPP submission is designed to happen asynchronously. The CDR will subsequently be updated to `SUBMITTED` or `FAILED` once SMPP processing is implemented.
-
-#### Request Body
-
-```json
-{
-  "sourceAddress": "PAiCore",
-  "destinationAddress": "50500000000",
-  "message": "Welcome to PAiCore"
-}
-```
-
-#### Validation Rules
-
-| Field | Validation |
-|---|---|
-| `sourceAddress` | Required; 1–11 alphanumeric characters or up to 15 numeric digits |
-| `destinationAddress` | Required; 8–15 digits, without the `+` sign |
-| `message` | Required; 1–160 printable ASCII characters |
-
-#### Example Request
+### `POST /api/v1/messages`
 
 ```bash
 curl -i -X POST http://localhost:8080/api/v1/messages \
   -H "Content-Type: application/json" \
-  -d '{
-    "sourceAddress": "PAiCore",
-    "destinationAddress": "50500000000",
-    "message": "Welcome"
-  }'
+  -d '{"sourceAddress":"PAiCore","destinationAddress":"50500000000","message":"Welcome"}'
 ```
 
-#### Successful Response
-
-HTTP Status: `202 Accepted`
+`202 Accepted`:
 
 ```json
-{
-  "messageId": "9fe01fc3-2c6a-414e-9121-e2d19e4ac401"
-}
+{ "messageId": "9fe01fc3-2c6a-414e-9121-e2d19e4ac401" }
 ```
 
-Invalid requests return `400 Bad Request` with an `application/problem+json` response containing field-level validation errors.
+Invalid request: `400 Bad Request` with `application/problem+json` and
+per-field errors.
 
----
-
-### 2. Query CDRs
-
-**Endpoint:** `GET /api/v1/cdrs`
-
-Retrieves Call Detail Records using a date range, optional filters, and pagination.
-
-#### Query Parameters
-
-| Parameter | Required | Description |
-|---|---|---|
-| `from` | Yes | Start of the date range, inclusive, ISO-8601 UTC |
-| `to` | Yes | End of the date range, exclusive, ISO-8601 UTC |
-| `messageId` | No | Filter by message UUID |
-| `status` | No | Filter by `SUBMITTED` or `FAILED` |
-| `page` | No | Zero-based page number (default: `0`) |
-| `size` | No | Page size (default: `20`, maximum: `100`) |
-
-#### Example Request
+### `GET /api/v1/cdrs`
 
 ```bash
 curl "http://localhost:8080/api/v1/cdrs?from=2026-12-01T00:00:00Z&to=2026-12-31T23:59:59Z&page=0&size=20"
 ```
 
-Invalid parameters return `400 Bad Request` using the `application/problem+json` format.
-
-#### Example Response
-
-The API uses a DTO-based paginated response (`PagedModel`) to provide a stable JSON structure.
-
-```json
-{
-  "content": [
-    {
-      "cdrId": "66239eb2-7a17-4cf5-b59b-0694c7c6fa47",
-      "messageId": "9fe01fc3-2c6a-414e-9121-e2d19e4ac401",
-      "smppMessageId": null,
-      "sourceAddress": "PAiCore",
-      "destinationAddress": "50500000000",
-      "status": "PENDING",
-      "commandStatus": null,
-      "errorMessage": null,
-      "startedAt": "2026-12-04T04:15:29.786980Z",
-      "completedAt": null,
-      "processingTimeMs": null
-    }
-  ],
-  "page": {
-    "size": 10,
-    "number": 0,
-    "totalElements": 1,
-    "totalPages": 1
-  }
-}
-```
-
----
-
-## Error Handling
-
-All API errors follow **RFC 9457 — Problem Details for HTTP APIs**.
-
-Content type:
-
-```text
-application/problem+json
-```
-
-Validation responses include an additional `errors` map containing field-specific messages.
-
-### Example: Validation Error
-
-```json
-{
-  "type": "https://errors.paicore.example/validation-failed",
-  "title": "Validation failed",
-  "status": 400,
-  "detail": "Request validation failed",
-  "instance": "/api/v1/messages",
-  "errors": {
-    "sourceAddress": "sourceAddress must be 1-11 alphanumeric characters or up to 15 digits",
-    "destinationAddress": "destinationAddress must be 8-15 digits, no '+' sign",
-    "message": "message is required"
-  }
-}
-```
-
----
-
-## Database
-
-PostgreSQL is used to persist SMS submission records.
-
-Database schema changes are managed through **Flyway**.
-
-Migration files are located in:
-
-```text
-src/main/resources/db/migration/
-```
-
-### Current Migration
-
-`V1__create_cdr_table.sql`
-
-Creates the `cdr` table with:
-
-- CDR and message identifiers.
-- Source and destination addresses.
-- Message content.
-- Submission status.
-- SMPP command status.
-- Error information.
-- Processing timestamps.
-- Database indexes.
-- A status `CHECK` constraint.
-
-Supported database statuses:
-
-- `PENDING`
-- `SUBMITTED`
-- `FAILED`
-
-Hibernate schema management is configured with:
-
-```yaml
-spring:
-  jpa:
-    hibernate:
-      ddl-auto: validate
-```
-
-Flyway owns the schema, while Hibernate validates the entity mappings against it.
-
-### Inspect the Database
-
-Inspect the CDR table:
-
-```bash
-docker exec -it paicore-postgres \
-  psql -U paicore -d paicore -c "\d cdr"
-```
-
-Inspect Flyway migration history:
-
-```bash
-docker exec -it paicore-postgres \
-  psql -U paicore -d paicore -c \
-  "SELECT version, description, success FROM flyway_schema_history;"
-```
-
----
-
-## Build and Testing
-
-Build the application and execute the test suite:
-
-```bash
-./mvnw clean verify
-```
-
-### Current Tests
-
-- `MessageControllerTest` (`@WebMvcTest`):
-    - Valid POST requests.
-    - Invalid POST requests.
-    - HTTP response validation.
-
-### Planned Tests
-
-The following acceptance and integration tests are planned:
-
-- Successful SMPP submission.
-- SMPP simulator unavailable.
-- CDR final status verification.
-- 100 concurrent message submissions.
-- No missing or duplicate CDR records.
-- CDR date-range filters.
-- CDR status and message ID filters.
-- Pagination.
-- Integration tests using Testcontainers or an equivalent environment.
-
----
-
-## Architecture and Technical Decisions
-
-### Modular Monolith
-
-The application follows a modular monolith architecture. API handling, business logic, SMPP communication, and persistence remain within a single Spring Boot application.
-
-This keeps deployment simple while maintaining separation of responsibilities.
-
-### Java Virtual Threads
-
-Java Virtual Threads will be used for asynchronous message processing.
-
-This allows the application to handle concurrent submission tasks without requiring a large number of platform threads.
-
-A configurable concurrency limit protects the shared SMPP session and other application resources.
-
-### SMPP Session Management
-
-The gateway is designed to reuse a single SMPP session instead of establishing a new connection for every SMS.
-
-The implementation will account for the thread-safety characteristics of jSMPP and coordinate access to shared session resources where necessary.
-
-### CDR Lifecycle
-
-`PENDING` is an internal technical state indicating that a submission has been accepted and persisted but has not yet reached a final processing result.
-
-The intended lifecycle is:
-
-```text
-PENDING
-   |
-   +----> SUBMITTED
-   |
-   +----> FAILED
-```
-
-This initial record ensures that accepted requests remain traceable even if the application terminates before receiving the SMPP response.
-
-The API currently exposes `PENDING` in CDR responses. However, the `status` query filter accepts only `SUBMITTED` and `FAILED`, as required by the assessment.
-
-### Additional Decisions
-
-- **No Lombok:** Java records are used for DTOs, with explicit constructors and accessors for entities. This avoids unnecessary dependencies.
-- **Maven Wrapper:** `./mvnw` is used to provide a consistent Maven version and build environment.
-- **CDR message content:** `message_text` is stored for traceability and correlation with the traffic capture. It is not explicitly required by the assessment.
-- **Stable pagination:** `@EnableSpringDataWebSupport(pageSerializationMode = VIA_DTO)` is used to serialize `Page<T>` as a `PagedModel`, avoiding reliance on the internal serialization format of `PageImpl`.
-- **No authentication:** Authentication is outside the scope of the assessment.
-- **No delivery receipts (DLRs):** Delivery receipt processing is outside the scope of the assessment.
-
----
-
-## Known Limitations
-
-The current implementation is under active development.
-
-The following functionality remains pending:
-
-- SMPP session initialization and message submission.
-- Asynchronous processing using Virtual Threads.
-- Final CDR status updates (`SUBMITTED` / `FAILED`).
-- Automatic SMPP reconnection, if implemented.
-- Full acceptance and concurrency test coverage.
-- Traffic capture (`.pcap` / `.pcapng`).
-- Postman collection and final delivery documentation.
-
-The initial Spring Boot `contextLoads` smoke test was removed when JPA dependencies were introduced because it required a complete persistence configuration or an integration database. Integration testing with Testcontainers is planned for Phase 7.
-
----
+| Parameter | Required | Description |
+|---|---|---|
+| `from` | yes | Start of range, inclusive, ISO-8601 UTC |
+| `to` | yes | End of range, exclusive, ISO-8601 UTC |
+| `messageId` | no | Filter by message UUID |
+| `status` | no | `SUBMITTED` or `FAILED` |
+| `page` | no | Zero-based page (default 0) |
+| `size` | no | Page size (default 20, max 100) |
+
+Invalid parameters return `400` with `application/problem+json`.
+
+Full examples: see [`docs/api-examples.md`](docs/api-examples.md) or import
+[`docs/postman/paicore-sms.postman_collection.json`](docs/postman/paicore-sms.postman_collection.json).
+
+## Errors
+
+All errors follow [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457)
+(`application/problem+json`) with an additional `errors` map for per-field
+validation details.
 
 ## Virtual Threads and concurrency
 
@@ -565,9 +178,8 @@ The initial Spring Boot `contextLoads` smoke test was removed when JPA dependenc
   (`Executors.newVirtualThreadPerTaskExecutor()` in `AsyncConfig`).
 - **Why:** the SMPP submission is a blocking I/O operation (socket). Virtual
   threads allow hundreds of concurrent submissions without the memory cost
-  of platform threads (~1MB stack each). The VT is unmounted from the carrier
-  thread while blocked, so the JVM can serve many submissions with few
-  carrier threads.
+  of platform threads. The VT is unmounted from the carrier thread while
+  blocked, so the JVM can serve many submissions with few carrier threads.
 - **Concurrency limit:** `submission.concurrency-limit` (default 20) is
   enforced by a `Semaphore`. It limits how many submissions are being
   processed simultaneously, protecting system capacity.
@@ -587,10 +199,118 @@ The initial Spring Boot `contextLoads` smoke test was removed when JPA dependenc
   request ends with a CDR: if a task is interrupted during shutdown, its CDR
   is marked `FAILED` with `"Interrupted during processing (app shutting down)"`.
 
----
+## Database
+
+- Migrations are managed by **Flyway** under
+  `src/main/resources/db/migration/`.
+- `V1__create_cdr_table.sql` creates the `cdr` table with indexes and a
+  `status` CHECK constraint (`PENDING`, `SUBMITTED`, `FAILED`).
+- JPA `ddl-auto` is set to `validate`; the schema is owned by Flyway.
+
+Inspect the schema:
+
+```bash
+docker exec -it paicore-postgres psql -U paicore -d paicore -c "\d cdr"
+docker exec -it paicore-postgres psql -U paicore -d paicore -c \
+  "SELECT version, description, success FROM flyway_schema_history;"
+```
+
+## Build and test
+
+```bash
+./mvnw clean verify
+```
+
+This runs the full unit/integration test suite (12 tests):
+
+| Test class | Tests | Covers |
+|---|---|---|
+| `MessageControllerTest` | 2 | Valid/invalid POST (web layer) |
+| `CdrControllerTest` | 6 | CDR query, invalid params (web layer) |
+| `CdrRepositoryTest` | 2 | JPQL filters, pagination, ordering (H2) |
+| `MessageSubmissionServiceTest` | 2 | Async submission success/failure (mocked SMPP) |
+
+Acceptance evidence (scenarios, commands, outputs): see
+[`docs/acceptance/EVIDENCE.md`](docs/acceptance/EVIDENCE.md).
+
+Concurrent test script:
+
+```bash
+./scripts/concurrent-test.sh 100
+```
+
+## SMPP traffic capture
+
+The SMPP exchange (`bind_transceiver`, `submit_sm`, `submit_sm_resp`,
+`deliver_sm`) is captured in
+[`docs/traffic-capture/smpp-capture.pcapng`](docs/traffic-capture/smpp-capture.pcapng)
+(open with Wireshark). See
+[`docs/traffic-capture/README.md`](docs/traffic-capture/README.md) for what
+the capture shows and how the `submit_sm` relates to its CDR.
+
+## Project structure
+
+```
+src/main/java/com/paicore/sms/
+├── config/         # AsyncConfig (VTs, Semaphore), SmppProperties
+├── controller/     # MessageController, CdrController
+├── dto/            # SendMessageRequest/Response, CdrResponse
+├── entity/         # CdrEntity, CdrStatus
+├── exception/      # GlobalExceptionHandler (RFC 9457)
+├── repository/     # CdrRepository
+├── service/        # MessageSubmissionService, CdrQueryService
+└── smpp/           # SmppClient, SmppSessionManager, SmppResult
+```
+
+## Technical decisions
+
+- **Monolith modular**: two endpoints, one shared SMPP session, one team.
+  Microservices would add operational cost without benefit.
+- **Public repository** per PAiCore confirmation (email), although the
+  technical document initially mentioned private.
+- **No Lombok**: `record` for DTOs and explicit getters/setters for
+  entities. Avoids Java 25 compatibility risk.
+- **Maven Wrapper** (`./mvnw`) instead of system `mvn`: guarantees Maven
+  3.10.2 from Apache and respects `JAVA_HOME` strictly.
+- **CDR `PENDING` is an internal technical state**: it guarantees that every
+  accepted request has a traceable CDR even if the process dies before the
+  SMPP response. The API exposes it in responses but the `status` filter
+  only accepts `SUBMITTED` or `FAILED`, per the assessment.
+- **`message_text` is stored in the CDR** for traceability and correlation
+  with the `.pcapng` capture. It is not required by the assessment but does
+  not violate the contract.
+- **`@EnableSpringDataWebSupport(pageSerializationMode = VIA_DTO)`**: stable
+  JSON contract for `Page<T>`, avoiding the Spring warning about `PageImpl`.
+- **No authentication**: out of scope per the assessment.
+- **No delivery receipts (DLRs)**: out of scope. The app accepts `deliver_sm`
+  (responds `EsmeRok`) and discards it.
+
+## Difficulties encountered and known limitations
+
+- **Java toolchain on Fedora**: `java-25-openjdk` is a JRE without `javac`.
+  Maven (`mvn`) runs on it, but the compiler plugin falls back to the
+  JDK 21 `javac` in `PATH`, causing `release version 25 not supported`.
+  Fix: set `JAVA_HOME` to a full JDK 25 (e.g. `java-25-temurin-jdk`) and use
+  `./mvnw`. Documented in the README.
+- **jSMPP thread-safety**: jSMPP does not guarantee thread-safe concurrent
+  `submit_sm` on a single session. The app serializes submits with a fair
+  `ReentrantLock`. This is a documented limitation of the library, not of
+  the app.
+- **No automatic SMPP reconnection**: if the simulator goes down, the app
+  fails fast on the next submit (`FAILED` CDR with `"SMPP session is not
+  bound"`) and does not reconnect. Reconnection is an optional bonus not
+  implemented here. Restart the app to re-bind.
+- **No delivery receipt processing**: DLRs (`deliver_sm`) are accepted and
+  discarded. `SUBMITTED` means "the SMSC accepted the message", not
+  "delivered to the phone".
+- **Test coverage**: the 5 acceptance scenarios are covered by 12 automated
+  tests (scenarios 1, 2, 5) plus documented manual evidence for scenarios
+  3 and 4 (simulator stopped, 100 concurrent), which require external
+  infrastructure. Integration tests with Testcontainers are a planned
+  bonus, not implemented.
+- **No Flutter client**: the optional Flutter client (bonus) was not
+  implemented. The assessment's mandatory scope is complete without it.
 
 ## License
 
-Internal technical assessment for PAiCore Technology.
-
-Not intended for redistribution.
+Internal technical assessment — not for redistribution.

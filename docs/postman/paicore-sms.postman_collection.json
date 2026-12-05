@@ -1,0 +1,61 @@
+{
+  "info": {
+    "name": "PAiCore SMS Gateway",
+    "description": "Technical assessment - HTTP-to-SMPP gateway",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "item": [
+    {
+      "name": "POST /api/v1/messages (valid)",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"sourceAddress\": \"PAiCore\",\n  \"destinationAddress\": \"50500000000\",\n  \"message\": \"Welcome to PAiCore\"\n}"
+        },
+        "url": "http://localhost:8080/api/v1/messages"
+      }
+    },
+    {
+      "name": "POST /api/v1/messages (invalid)",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"sourceAddress\": \"\",\n  \"destinationAddress\": \"+123\",\n  \"message\": \"\"\n}"
+        },
+        "url": "http://localhost:8080/api/v1/messages"
+      }
+    },
+    {
+      "name": "GET /api/v1/cdrs (range)",
+      "request": {
+        "method": "GET",
+        "url": "http://localhost:8080/api/v1/cdrs?from=2026-12-01T00:00:00Z&to=2026-12-31T23:59:59Z&page=0&size=20"
+      }
+    },
+    {
+      "name": "GET /api/v1/cdrs (status=SUBMITTED)",
+      "request": {
+        "method": "GET",
+        "url": "http://localhost:8080/api/v1/cdrs?from=2026-12-01T00:00:00Z&to=2026-12-31T23:59:59Z&status=SUBMITTED"
+      }
+    },
+    {
+      "name": "GET /api/v1/cdrs (invalid: from>=to)",
+      "request": {
+        "method": "GET",
+        "url": "http://localhost:8080/api/v1/cdrs?from=2026-12-31T00:00:00Z&to=2026-12-01T00:00:00Z"
+      }
+    },
+    {
+      "name": "GET /actuator/health",
+      "request": {
+        "method": "GET",
+        "url": "http://localhost:8080/actuator/health"
+      }
+    }
+  ]
+}
