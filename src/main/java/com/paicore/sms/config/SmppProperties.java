@@ -11,6 +11,7 @@ public class SmppProperties {
     private String systemType = "";
     private long connectionTimeoutMs = 10_000;
     private long submitTimeoutMs = 10_000;
+    private long reconnectIntervalMs = 10_000;
 
     public String getHost() {
         return host;
@@ -66,5 +67,13 @@ public class SmppProperties {
 
     public void setSubmitTimeoutMs(long submitTimeoutMs) {
         this.submitTimeoutMs = submitTimeoutMs;
+    }
+
+    public long getReconnectIntervalMs() {
+        return reconnectIntervalMs;
+    }
+
+    public void setReconnectIntervalMs(long reconnectIntervalMs) {
+        this.reconnectIntervalMs = reconnectIntervalMs;
     }
 }

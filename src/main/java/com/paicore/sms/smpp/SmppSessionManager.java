@@ -13,6 +13,10 @@ import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Component;
 
 import java.io.IOException;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 @Component
 public class SmppSessionManager {
@@ -21,17 +25,45 @@ public class SmppSessionManager {
     private final SmppProperties props;
     private SMPPSession session;
 
+    private final ScheduledExecutorService reconnectScheduler =
+            Executors.newSingleThreadScheduledExecutor(r -> {
+                Thread t = new Thread(r, "smpp-reconnect");
+                t.setDaemon(true);
+                return t;
+            });
+
+    private final AtomicBoolean reconnecting = new AtomicBoolean(false);
+    private final AtomicBoolean shutdownRequested = new AtomicBoolean(false);
+
     public SmppSessionManager(SmppProperties props) {
         this.props = props;
     }
 
     @PostConstruct
     public void init() {
+        tryConnect();
+        reconnectScheduler.scheduleWithFixedDelay(
+                this::tryConnect,
+                props.getReconnectIntervalMs(),
+                props.getReconnectIntervalMs(),
+                TimeUnit.MILLISECONDS
+        );
+        log.info("SMPP reconnect scheduler started (interval={} ms)", props.getReconnectIntervalMs());
+    }
+
+    private void tryConnect() {
+        if (shutdownRequested.get()) return;
+        if (isBound()) return;
+        if (!reconnecting.compareAndSet(false, true)) {
+            log.debug("Reconnect already in progress, skipping this tick");
+            return;
+        }
         try {
             connect();
-        } catch (IOException e) {
-            throw new IllegalArgumentException(
-                    "Cannot established SMPP session to " + props.getHost() + ":" + props.getPort(), e);
+        } catch (Exception e) {
+            log.warn("SMPP reconnect failed (will retry in {} ms): {}", props.getReconnectIntervalMs(), e.getMessage());
+        } finally {
+            reconnecting.set(false);
         }
     }
 
@@ -43,24 +75,17 @@ public class SmppSessionManager {
         if (session != null && session.getSessionState().isBound()) {
             return;
         }
+        if (session != null) {
+            try { session.close(); } catch (Exception ignored) {}
+        }
+
         SMPPSession s = new SMPPSession();
         s.setEnquireLinkTimer(30_000);
         s.setTransactionTimer(props.getSubmitTimeoutMs());
-
-        BindParameter bind = new BindParameter(
-                BindType.BIND_TRX,
-                props.getSystemId(),
-                props.getPassword(),
-                props.getSystemType(),
-                TypeOfNumber.UNKNOWN,
-                NumberingPlanIndicator.UNKNOWN,
-                null
-        );
-
         s.setMessageReceiverListener(new MessageReceiverListener() {
             @Override
             public void onAcceptDeliverSm(DeliverSm deliverSm) throws ProcessRequestException {
-                log.debug("Ignoring deliver_sm for message {}", deliverSm.getShortMessage());
+                log.debug("Ignoring deliver_sm (DLR not processed)");
             }
 
             @Override
@@ -73,6 +98,16 @@ public class SmppSessionManager {
                 return null;
             }
         });
+
+        BindParameter bind = new BindParameter(
+                BindType.BIND_TRX,
+                props.getSystemId(),
+                props.getPassword(),
+                props.getSystemType(),
+                TypeOfNumber.UNKNOWN,
+                NumberingPlanIndicator.UNKNOWN,
+                null
+        );
 
         log.info("Connecting to SMPP {}:{} as system_id={}", props.getHost(), props.getPort(), props.getSystemId());
         s.connectAndBind(props.getHost(), props.getPort(), bind, (int) props.getConnectionTimeoutMs());
@@ -91,6 +126,8 @@ public class SmppSessionManager {
 
     @PreDestroy
     public synchronized void shutdown() {
+        shutdownRequested.set(true);
+        reconnectScheduler.shutdownNow();
         if (session == null) return;
         try {
             if (session.getSessionState().isBound()) {
@@ -106,14 +143,4 @@ public class SmppSessionManager {
             session = null;
         }
     }
-
-//    @EventListener(ApplicationReadyEvent.class)
-//    public void onReady() {
-//        try {
-//            connect();
-//        } catch (IOException e) {
-//            throw new IllegalArgumentException(
-//                    "Cannot establish SMPP session to " + props.getHost() + ":" + props.getPort(), e);
-//        }
-//    }
 }

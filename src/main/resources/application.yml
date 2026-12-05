@@ -50,6 +50,7 @@ smpp:
   system-type: ${SMPP_SYSTEM_TYPE:}
   connection-timeout-ms: ${SMPP_CONNECTION_TIMEOUT_MS:10000}
   submit-timeout-ms: ${SMPP_SUBMIT_TIMEOUT_MS:10000}
+  reconnect-interval-ms: ${SMPP_RECONNECT_INTERVAL_MS:10000}
 
 submission:
   concurrency-limit: ${SUBMISSION_CONCURRENCY_LIMIT:20}
