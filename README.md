@@ -17,8 +17,11 @@ them over SMPP v3.4, and persists one CDR per submission in PostgreSQL.
   concurrency limit.
 - **SMPP v3.4** (jSMPP 3.0.0): single shared session, `bind_transceiver`,
   `submit_sm` / `submit_sm_resp`, `unbind` on shutdown.
+- **Automatic SMPP reconnection** with a configurable interval (single
+  thread, no simultaneous attempts).
 - **PostgreSQL 17** with **Flyway** migrations.
 - **RFC 9457** errors (`application/problem+json`).
+- **OpenAPI 3 / Swagger UI** at `/swagger-ui.html`.
 - **Spring Boot Actuator** health endpoint.
 - **Docker Compose** with PostgreSQL, the SMPP simulator, and the app.
 
@@ -30,6 +33,7 @@ them over SMPP v3.4, and persists one CDR per submission in PostgreSQL.
 - **PostgreSQL 17**
 - **jSMPP 3.0.0** (SMPP v3.4)
 - **Flyway** (managed by Spring Boot BOM)
+- **springdoc-openapi 2.8.x** (OpenAPI 3 / Swagger UI)
 - **JUnit 5**, **Mockito**, **MockMvc**
 - **Spring Boot Actuator**, **Logback**
 - **Docker** & **Docker Compose**
@@ -80,6 +84,8 @@ curl -s "http://localhost:8080/api/v1/cdrs?from=2026-12-01T00:00:00Z&to=2026-12-
 ```
 
 - App health: <http://localhost:8080/actuator/health>
+- OpenAPI / Swagger UI: <http://localhost:8080/swagger-ui.html>
+- OpenAPI JSON: <http://localhost:8080/v3/api-docs>
 - SMPP simulator dashboard: <http://localhost:8088>
 
 Stop the stack:
@@ -120,6 +126,7 @@ environment-variable overrides. See `.env.example` for a template.
 | `SMPP_PASSWORD` | `password` | SMPP password |
 | `SMPP_CONNECTION_TIMEOUT_MS` | `10000` | SMPP bind timeout |
 | `SMPP_SUBMIT_TIMEOUT_MS` | `10000` | SMPP submit timeout |
+| `SMPP_RECONNECT_INTERVAL_MS` | `10000` | SMPP reconnection attempt interval |
 | `SUBMISSION_CONCURRENCY_LIMIT` | `20` | Max simultaneous submissions |
 | `SUBMISSION_SHUTDOWN_TIMEOUT_SECONDS` | `30` | Graceful shutdown timeout |
 
@@ -164,6 +171,25 @@ Invalid parameters return `400` with `application/problem+json`.
 Full examples: see [`docs/api-examples.md`](docs/api-examples.md) or import
 [`docs/postman/paicore-sms.postman_collection.json`](docs/postman/paicore-sms.postman_collection.json).
 
+### OpenAPI / Swagger UI
+
+The API is documented with OpenAPI 3 and served by springdoc:
+
+- **Swagger UI**: <http://localhost:8080/swagger-ui.html>
+- **OpenAPI JSON**: <http://localhost:8080/v3/api-docs>
+
+The documentation includes endpoint summaries, request/response schemas,
+validation rules, and the RFC 9457 error format. In production, disable
+the endpoints with:
+
+```yaml
+springdoc:
+  api-docs:
+    enabled: false
+  swagger-ui:
+    enabled: false
+```
+
 ## Errors
 
 All errors follow [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457)
@@ -198,6 +224,22 @@ validation details.
   (via `@PreDestroy`) sends `unbind` and closes the session. Every accepted
   request ends with a CDR: if a task is interrupted during shutdown, its CDR
   is marked `FAILED` with `"Interrupted during processing (app shutting down)"`.
+
+## SMPP reconnection
+
+The application automatically reconnects to the SMSC if the session is lost:
+
+- A single-thread `ScheduledExecutorService` polls every
+  `smpp.reconnect-interval-ms` (default 10 000 ms).
+- If the session is not bound, it attempts `connectAndBind`.
+- An `AtomicBoolean` guard (`reconnecting`) ensures **no simultaneous
+  reconnect attempts** (the scheduler is single-threaded; the flag is
+  defensive for future extensions).
+- The application starts even if the SMSC is down. Submissions during
+  downtime end with a `FAILED` CDR (`"SMPP session is not bound"`), and
+  recover automatically when the SMSC comes back.
+- On shutdown, a `shutdownRequested` flag stops the scheduler before
+  `unbind`, so no reconnect attempts run during shutdown.
 
 ## Database
 
@@ -252,7 +294,7 @@ the capture shows and how the `submit_sm` relates to its CDR.
 
 ```
 src/main/java/com/paicore/sms/
-├── config/         # AsyncConfig (VTs, Semaphore), SmppProperties
+├── config/         # AsyncConfig (VTs, Semaphore), SmppProperties, OpenApiConfig
 ├── controller/     # MessageController, CdrController
 ├── dto/            # SendMessageRequest/Response, CdrResponse
 ├── entity/         # CdrEntity, CdrStatus
@@ -281,6 +323,11 @@ src/main/java/com/paicore/sms/
   not violate the contract.
 - **`@EnableSpringDataWebSupport(pageSerializationMode = VIA_DTO)`**: stable
   JSON contract for `Page<T>`, avoiding the Spring warning about `PageImpl`.
+- **OpenAPI 3 via springdoc**: the API is documented with `springdoc-openapi`
+  and served at `/swagger-ui.html`. In production, disable it via
+  `springdoc.api-docs.enabled=false` and `springdoc.swagger-ui.enabled=false`.
+- **Single-thread reconnect scheduler**: ensures no simultaneous reconnect
+  attempts. The `AtomicBoolean` guard is defensive for future extensions.
 - **No authentication**: out of scope per the assessment.
 - **No delivery receipts (DLRs)**: out of scope. The app accepts `deliver_sm`
   (responds `EsmeRok`) and discards it.
@@ -296,10 +343,6 @@ src/main/java/com/paicore/sms/
   `submit_sm` on a single session. The app serializes submits with a fair
   `ReentrantLock`. This is a documented limitation of the library, not of
   the app.
-- **No automatic SMPP reconnection**: if the simulator goes down, the app
-  fails fast on the next submit (`FAILED` CDR with `"SMPP session is not
-  bound"`) and does not reconnect. Reconnection is an optional bonus not
-  implemented here. Restart the app to re-bind.
 - **No delivery receipt processing**: DLRs (`deliver_sm`) are accepted and
   discarded. `SUBMITTED` means "the SMSC accepted the message", not
   "delivered to the phone".
@@ -308,8 +351,11 @@ src/main/java/com/paicore/sms/
   3 and 4 (simulator stopped, 100 concurrent), which require external
   infrastructure. Integration tests with Testcontainers are a planned
   bonus, not implemented.
-- **No Flutter client**: the optional Flutter client (bonus) was not
-  implemented. The assessment's mandatory scope is complete without it.
+- **No Prometheus metrics**: not implemented (optional bonus). The Actuator
+  health endpoint is exposed.
+- **No Flutter client**: the optional Flutter client (bonus) is delivered
+  in a separate repository. The assessment's mandatory scope is complete
+  without it.
 
 ## License
 
